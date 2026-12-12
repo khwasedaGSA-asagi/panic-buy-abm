@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>パニック買い ABM シミュレーター</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 研究発表のライブデモ。落ち着いた実験装置のパネル、数字は正確に
+   IDEA: 店の棚と 300 世帯を真上から見る「観察窓」と、横に並ぶ実験装置のスライダー
+   PICTURE: 世帯のマス目 (赤 = パニック) と棚のメーター。動いているモデルそのものが主役
+   COLOUR and TYPE: 白地に墨、パニック赤 #e34948 を唯一の強調色。Noto Sans JP + Inter
+   LAYOUT: 上に観察窓 (左) と操作盤 (右)、下に推移グラフ 2 枚と計測値の行。600px 未満は縦積み */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#121316);--panel:light-dark(#f6f6f3,#1b1c20);--ink:light-dark(#0b0b0b,#ecebe6);
+  --sub:light-dark(#52514e,#b4b2aa);--mute:light-dark(#898781,#7d7b75);--rule:light-dark(#e1e0d9,#2c2d31);
+  --grid:light-dark(#ecebe6,#24252a);
+  --panic:#e34948;--zero:#2a78d6;--kanban:light-dark(#1baf7a,#2cc48d);--sub-c:#8b5cf6;
+  --h-normal:light-dark(#d9d8d2,#3a3b40);--h-batch:light-dark(#f6d38a,#7a5d1c);
+  --h-kanban:light-dark(#a8dcc5,#1f5a45);--h-sub:light-dark(#d4c4fb,#4a3a7a);
+  --stock:light-dark(#1d3f7a,#9cc8f5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP","Inter",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,40px) max(4vw,16px);max-width:1320px;margin:0 auto}
+h1{font-size:clamp(26px,3.4vw,38px);line-height:1.1;margin:0 0 6px;font-weight:700;text-wrap:balance}
+.lede{color:var(--sub);margin:0}
+.top{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;margin-top:20px}
+.left{display:flex;flex-direction:column;gap:16px;align-self:start}
+.win{background:var(--panel);border-radius:10px;padding:16px}
+.win h2{font-size:16px;font-weight:500;margin:0 0 10px}
+.clock{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.clock b{font:600 28px/1 "Inter",sans-serif;font-variant-numeric:tabular-nums}
+.flag{color:var(--panic);font-weight:700;min-height:1.5em}
+#hh{width:100%;aspect-ratio:20/15;display:block;margin-top:10px;cursor:crosshair}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--sub);margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.shelf{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap;font-size:15px;color:var(--sub)}
+.slots{display:flex;gap:6px;flex-wrap:wrap}
+.slots span{width:40px;height:48px;border-radius:6px;border:2px solid var(--mute)}
+.slots span.on{background:var(--stock);border-color:var(--stock)}
+.shelf b{font:600 32px/1 "Inter",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+.empty{color:var(--panic);font-weight:700}
+.qwrap{display:flex;align-items:center;gap:10px 20px}
+.qbarbox{flex:1}
+.qtrack{height:28px;border-radius:6px;background:var(--rule);overflow:hidden}
+.qfill{height:100%;width:0;background:var(--kanban);border-radius:6px 0 0 6px}
+.qticks{position:relative;height:24px;font:12px "Inter",sans-serif;color:var(--mute);font-variant-numeric:tabular-nums}
+.qticks i{position:absolute;top:2px;width:1px;height:5px;background:var(--mute)}
+.qticks span{position:absolute;top:7px;transform:translateX(-50%);white-space:nowrap}
+.qinfo{display:flex;align-items:baseline;font-size:15px;color:var(--sub);min-width:7.5em}
+.qinfo b{display:inline-block;min-width:3ch;text-align:right;font:600 32px/1 "Inter",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+.qnote{font-size:12px;color:var(--mute);margin-top:8px}
+#emptyflag{visibility:hidden}#emptyflag.on{visibility:visible}
+.shelf b{display:inline-block;min-width:2ch;text-align:right}
+.ctrl{display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap}
+button,select{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--zero);outline-offset:2px}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink);min-width:96px}
+button.stop[aria-pressed=true]{background:var(--panic);border-color:var(--panic);color:#fff}
+.seg{display:flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:52px;padding:0 10px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+details{border-top:1px solid var(--rule);padding-top:8px}
+summary{cursor:pointer;font-weight:500;min-height:32px}
+.grp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 18px;margin-top:6px}
+.sl label{display:flex;justify-content:space-between;font-size:13px;color:var(--sub);gap:8px}
+.sl label output{color:var(--ink);font:600 14px "Inter",sans-serif;white-space:nowrap}
+.sl input[type=range]{width:100%;accent-color:var(--ink);height:28px}
+.sl .rs{font-size:11px;color:var(--mute)}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;min-height:36px}
+.chk.wide{grid-column:1/-1}
+.chk input{width:20px;height:20px;accent-color:var(--ink)}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets button{font-size:13px;min-height:36px;padding:0 10px}
+.charts{display:grid;grid-template-columns:minmax(0,1fr);gap:32px;margin-top:28px}
+.ch h2{font-size:16px;margin:0 0 4px;font-weight:500}
+.ch .k{font-size:13px;color:var(--sub);display:flex;gap:14px;flex-wrap:wrap}
+.ch .k i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:4px}
+.fig{position:relative;height:clamp(220px,28vw,300px);margin-top:6px}.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:6px 8px;border-radius:6px;white-space:nowrap;display:none;z-index:2}
+.stats{display:flex;flex-wrap:wrap;gap:0 48px;margin-top:10px;border-top:1px solid var(--rule)}
+.stats div{padding:10px 0 2px;min-width:140px}
+.stats span{display:block;font-size:13px;color:var(--sub)}
+.stats b{font:600 clamp(20px,2.4vw,28px)/1.2 "Inter",sans-serif;font-variant-numeric:tabular-nums}
+.meta{font-size:13px;color:var(--mute);margin-top:24px}
+.notes{font-size:14px;color:var(--sub)}
+.notes h2{font-size:16px;color:var(--ink);margin:0 0 6px}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.grp{grid-template-columns:minmax(0,1fr)}.stats{gap:0 28px}.stats div{min-width:120px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="band">
+  <h1>パニック買い ABM シミュレーター</h1>
+  <p class="lede">店舗 1 軒と 300 世帯のエージェントベースモデル。空の棚を見た客がパニックになり、まとめ買いに走る様子を、スライダーを動かしながら観察できます。</p>
+
+  <div class="top">
+    <div class="left">
+    <section class="win" aria-label="観察窓">
+      <div class="clock"><span>t = <b id="clock">0</b> 時間</span><span class="flag" id="flag"></span></div>
+      <canvas id="hh" role="img" aria-label="300 世帯の状態のマス目"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--h-normal)"></i>一般客</span>
+        <span><i style="background:var(--h-batch)"></i>まとめ買い客</span>
+        <span><i style="background:var(--h-kanban)"></i>カンバン客</span>
+        <span><i style="background:var(--h-sub)"></i>サブスク客</span>
+        <span><i style="background:var(--zero)"></i>家庭内在庫切れ</span>
+        <span><i style="background:var(--panic)"></i>パニック中</span>
+      </div>
+    </section>
+    <section class="win" aria-label="店の棚">
+      <h2>店の棚</h2>
+      <div class="shelf"><div class="slots" id="slots"></div><span><b id="stocknum">0</b> / <span id="kcap">5</span> 個</span><span id="emptyflag" class="empty">棚が空</span></div>
+    </section>
+    <section class="win" aria-label="予約待ちの行列">
+      <h2>予約待ちの行列 (カンバン・サブスク)</h2>
+      <div class="qwrap"><div class="qbarbox"><div class="qtrack"><div class="qfill" id="qfill"></div></div><div class="qticks" id="qticks"></div></div><div class="qinfo"><span><b id="qnum">0</b> 個</span></div></div>
+      <div class="qnote">棒の長さ = 予約の個数。<br>入荷すると先頭から順に予約列から抜けます。<br>目盛りの最大は、直近 1500 時間の最大値に応じて自動調整します。</div>
+    </section>
+    </div>
+
+    <section class="ctrl" aria-label="操作盤">
+      <div class="bar">
+        <button class="main" id="play">▶ 再生</button>
+        <button id="stepb">1 時間進める</button>
+        <button id="reset">リセット</button>
+        <button class="stop" id="shock" aria-pressed="false">入荷停止</button>
+      </div>
+      <div class="bar" style="align-items:center"><span style="font-size:14px;color:var(--sub)">速度 [時間/秒]</span><div class="seg" id="speed"></div></div>
+      <div><div style="font-size:13px;color:var(--sub);margin-bottom:4px">プリセット</div><div class="presets" id="presets"></div></div>
+      <div id="groups"></div>
+    </section>
+  </div>
+
+  <div class="meta" id="meta"></div>
+  <div class="charts">
+    <div class="ch">
+      <h2>世帯数の推移 (直近 1500 時間・全 300 世帯中)</h2>
+      <div class="k"><span><i style="background:var(--panic)"></i>パニック中</span><span><i style="background:var(--zero)"></i>家庭内在庫切れ</span><span><i style="background:var(--mute);opacity:.35;height:10px;vertical-align:0"></i>入荷停止</span></div>
+      <div class="fig" id="figA"><canvas></canvas><div class="tip"></div></div>
+      <div class="stats" id="statsA"></div>
+    </div>
+    <div class="ch">
+      <h2>店舗の棚の在庫 (直近 1500 時間)</h2>
+      <div class="k"><span><i style="background:var(--stock)"></i>24 時間平均</span><span><i style="background:var(--stock);opacity:.3"></i>毎時の値</span><span>単位: 個 ・ 上端 = 容量 K</span></div>
+      <div class="fig" id="figC"><canvas></canvas><div class="tip"></div></div>
+      <div class="stats" id="statsC"></div>
+    </div>
+    <div class="ch">
+      <h2>予約待ち行列の長さ (カンバン・サブスク)</h2>
+      <div class="k"><span>単位: 個</span></div>
+      <div class="fig" id="figB"><canvas></canvas><div class="tip"></div></div>
+      <div class="stats" id="statsB"></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="band notes">
+  <h2>モデルと使い方のメモ</h2>
+  <p>ルールはノートブックの Python 版 (PanicBuyModelV2) と同じです。1 ステップ = 0.5 時間で、消費 → カンバン提出 → サブスク注文 → 走り込み来店 → パニックの沈静化 → 入荷 (予約列を優先) の順に進みます。家庭内在庫が 0 の世帯は消費しません。</p>
+  <p>カンバン客も、家庭内在庫が 0 になると一般客と同じ確率で店に走り込みます (「カンバン客も在庫切れで店に走り込む」で切り替え)。棚で買えた分は、まだ出していないカンバンで受け取ったことにして、カンバン枚数 zh を保ちます。空の棚を見ればパニックになりえます。</p>
+  <p>「即時」と書かれたスライダーは動かした瞬間に反映されます。それ以外 (客の構成など) は動かすと世帯を作り直してリセットします。各グラフの下の計測値は、最後の変更から 500 時間をウォームアップとして除いた平均です。乱数は Python 版と異なるため、同じシードでも軌跡は一致しませんが、平均値は統計的に一致します。</p>
+  <p>マス目の位置に意味はありません (タイプ順に並べただけ)。パニックは隣のマスにうつるのではなく、空の棚を見た客に起こります。マスにカーソルを合わせると、その世帯の状態が見られます。</p>
+</div>
+
+<script>
+// MODEL-BEGIN
+function makeRng(seed){let a=seed>>>0;return function(){a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const TYPES=["normal","batch","kanban","sub"];
+class Sim{
+  constructor(p){
+    this.p=p;const r=this.r=makeRng(p.seed);
+    this.dt=0.5;this.steps=0;this.store=p.K;this.q=[];this.qh=0;this.stopped=false;
+    this.c={wit:0,lost:0,onset:0,rewit:0,subDel:0,subSkip:0,subWalk:0};
+    const n=p.n,nK=Math.round(n*p.ks),nS=Math.round(n*p.ss),nW=n-nK-nS,nB=Math.round(nW*p.alpha);
+    const flags=Array.from({length:nW},(_,i)=>i<nB);
+    for(let i=flags.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[flags[i],flags[j]]=[flags[j],flags[i]]}
+    const mk=t=>{const base=t==="batch"?p.b:1;const a={t,base,desired:base,panicked:false,timer:0,pending:0,Rh:0,Sh:base,next:0};
+      if(t==="kanban")a.Sh=p.zh;if(t==="sub"){a.Sh=p.subq;a.next=r()*p.subT}return a};
+    this.agents=[...flags.map(f=>mk(f?"batch":"normal")),...Array.from({length:nK},()=>mk("kanban")),...Array.from({length:nS},()=>mk("sub"))];
+    this.order=this.agents.map((_,i)=>i);
+    this.groups={};for(const t of TYPES)this.groups[t]=this.agents.filter(a=>a.t===t);
+  }
+  qlen(){return this.q.length-this.qh}
+  order1(a){if(this.store>0&&this.qlen()===0){this.store--;a.Sh++}else{a.Rh++;this.q.push(a)}}
+  step(){
+    const p=this.p,r=this.r,dt=this.dt,c=this.c;
+    const pc=1-Math.exp(-(p.rho*p.mu/p.n)*dt),pe=1-Math.exp(-p.eta*dt);
+    this.steps++;const now=this.steps*dt;const o=this.order;
+    for(let i=o.length-1;i>0;i--){const j=Math.floor(r()*(i+1));const t=o[i];o[i]=o[j];o[j]=t}
+    for(const idx of o){const a=this.agents[idx];
+      if(r()<pc&&a.Sh>0){a.Sh--;if(a.t==="kanban"&&a.Sh+a.Rh+a.pending<p.zh)a.pending++}  // 走り込みで zh 枚を超えて買った分にはカンバンを付けない
+      if(a.t==="kanban"&&a.pending>0&&r()<pe){for(let k=0;k<a.pending;k++)this.order1(a);a.pending=0}
+      if(a.t==="sub"){while(now>=a.next){if(p.subcap>0&&a.Sh+a.Rh>=p.subcap)c.subSkip++;else{c.subDel++;for(let k=0;k<p.subq;k++)this.order1(a)}a.next+=p.subT}}
+      const walks=a.t==="normal"||a.t==="batch"||(a.t==="sub"&&p.subwalk)||(a.t==="kanban"&&p.kwalk);
+      if(a.Sh===0&&walks&&r()<pe){
+        if(a.t==="sub")c.subWalk++;
+        const qq=Math.min(a.desired,this.store);
+        if(qq>0){this.store-=qq;a.Sh+=qq;if(a.t==="kanban")a.pending-=Math.min(qq,a.pending)}  // 店で買えた分は、まだ出していないカンバンで受け取ったことにする
+        else{c.wit++;
+          if(p.infection&&!a.panicked&&a.desired<p.b){a.panicked=true;a.desired=p.b;a.timer=-p.D*Math.log(1-r());c.onset++}
+          else if(p.infection&&a.panicked&&p.extend!=="none"){c.rewit++;const ex=-p.D*Math.log(1-r());a.timer=p.extend==="add"?a.timer+ex:Math.max(a.timer,ex)}}
+      }
+      if(a.panicked){a.timer-=dt;if(a.timer<=0){a.panicked=false;a.desired=a.base}}
+    }
+    const m=this.stopped?0:p.mu*dt;let k=0;if(m>0){const L=Math.exp(-m);let pr=1;do{k++;pr*=r()}while(pr>L);k--}
+    for(let i=0;i<k;i++){
+      if(this.qlen()>0){const a=this.q[this.qh++];a.Rh--;a.Sh++}
+      else if(this.store<p.K)this.store++;else c.lost++;
+    }
+    if(this.qh>4096){this.q=this.q.slice(this.qh);this.qh=0}
+  }
+  snapshot(){const g=this.groups,z=t=>g[t].length?g[t].filter(a=>a.Sh===0).length/g[t].length:NaN;
+    return{t:this.steps*this.dt,store:this.store,queue:this.qlen(),panic:this.agents.filter(a=>a.panicked).length,
+      zero:this.agents.filter(a=>a.Sh===0).length,zN:z("normal"),zK:z("kanban"),zS:z("sub")}}
+}
+// MODEL-END
+
+{
+const DEF={n:300,K:5,rho:0.9,mu:1,eta:1,alpha:0.25,b:2,ks:0,zh:2,ss:0,subT:300,subq:1,subcap:2,subwalk:true,kwalk:true,infection:true,D:100,extend:"none",seed:11};
+const P={...DEF};
+const GROUPS=[
+  ["店舗と需要",[["rho","店舗利用率 ρ",0.5,1.3,0.01,1],["eta","来店率 η [回/時間]",0.2,4,0.1,1],["K","棚の容量 K",1,20,1,1]]],
+  ["客の構成",[["alpha","まとめ買い客の割合 α",0,1,0.05,0],["b","まとめ買い量 b",2,5,1,0],["ks","カンバン普及率",0,1,0.05,0],["zh","カンバン枚数 zh",1,5,1,0],["ss","サブスク普及率",0,1,0.05,0],["seed","乱数シード",1,99,1,0]]],
+  ["パニック",[["D","平均継続時間 [時間]",10,400,10,1]]],
+  ["サブスク",[["subT","配送間隔 [時間]",100,600,10,0],["subq","1 回の配送量",1,3,1,0],["subcap","スキップ上限 (0 = なし)",0,5,1,1]]],
+];
+const PRESETS=[["基本 (ρ=0.9・伝播あり)",{}],["供給不足 ρ=1.1",{rho:1.1}],["カンバン 50%",{ks:0.5}],["サブスク 50%",{ss:0.5}],["カンバン 100%",{ks:1}],["パニック延長 add",{extend:"add"}]];
+const SPEEDS=[[1,30],[4,120],[10,300],[40,1200],[100,3000]];
+const WARM=500,WIN=1500,$=id=>document.getElementById(id);
+let sim,playing=false,spf=4,hist=[],acc,raf=0;
+const fmt=v=>Number.isInteger(v)?String(v):v.toFixed(2);
+
+$("groups").innerHTML=GROUPS.map(([name,items],gi)=>`<details ${gi<3?"open":""}><summary>${name}</summary><div class="grp">`+
+  items.map(([id,lab,mn,mx,st,live])=>`<div class="sl"><label for="s-${id}">${lab}<output id="o-${id}"></output></label><input type="range" id="s-${id}" min="${mn}" max="${mx}" step="${st}"><div class="rs">${live?"即時反映":"変更するとリセット"}</div></div>`).join("")+
+  (name==="パニック"?`<label class="chk"><input type="checkbox" id="c-infection">パニック伝播あり (即時)</label><div class="sl"><label for="x-extend">パニック中の再目撃 (即時)</label><select id="x-extend"><option value="none">延長なし</option><option value="max">max (取り直し)</option><option value="add">add (加算)</option></select></div>`:"")+
+  (name==="客の構成"?`<label class="chk wide"><input type="checkbox" id="c-kwalk">カンバン客も在庫切れで店に走り込む (即時)</label>`:"")+
+  (name==="サブスク"?`<label class="chk"><input type="checkbox" id="c-subwalk">在庫切れで店に走り込む (即時)</label>`:"")+`</div></details>`).join("");
+$("presets").innerHTML=PRESETS.map(([l],i)=>`<button data-i="${i}">${l}</button>`).join("");
+$("speed").innerHTML=SPEEDS.map(([s,h])=>`<button data-s="${s}" aria-pressed="${s===spf}">${h}</button>`).join("");
+const LIVE=new Set(GROUPS.flatMap(g=>g[1]).filter(x=>x[5]).map(x=>x[0]));
+
+function syncUI(){for(const[,items]of GROUPS)for(const[id]of items){$("s-"+id).value=P[id];$("o-"+id).textContent=fmt(P[id])}
+  $("c-infection").checked=P.infection;$("c-subwalk").checked=P.subwalk;$("c-kwalk").checked=P.kwalk;$("x-extend").value=P.extend}
+function resetMeasure(){acc={n:0,empty:0,stock:0,panic:0,zN:[0,0],zK:[0,0],zS:[0,0],queue:0,start:sim.steps*sim.dt}}
+function reset(){const st=sim?sim.stopped:false;sim=new Sim({...P});sim.stopped=st;hist=[];resetMeasure();record();draw()}
+function record(){const s=sim.snapshot();s.stop=sim.stopped;hist.push(s);if(hist.length>WIN)hist.shift();
+  {const w=hist.slice(-24);s.storeAvg=+(w.reduce((a,h)=>a+h.store,0)/w.length).toFixed(2)}
+  if(s.t-acc.start>=WARM){acc.n++;acc.empty+=s.store===0;acc.stock+=s.store;acc.panic+=s.panic;acc.queue+=s.queue;
+    for(const k of["zN","zK","zS"])if(!isNaN(s[k])){acc[k][0]+=s[k];acc[k][1]++}}}
+function advance(steps){for(let i=0;i<steps;i++){sim.step();if(sim.steps%2===0)record()}}
+
+for(const[,items]of GROUPS)for(const[id]of items)$("s-"+id).addEventListener("input",e=>{
+  P[id]=parseFloat(e.target.value);
+  if(id==="ks"&&P.ks+P.ss>1)P.ss=+(1-P.ks).toFixed(2);if(id==="ss"&&P.ks+P.ss>1)P.ks=+(1-P.ss).toFixed(2);
+  syncUI();if(LIVE.has(id)){sim.p[id]=P[id];if(id==="K")sim.store=Math.min(sim.store,P.K);resetMeasure();draw()}else reset()});
+$("c-infection").addEventListener("change",e=>{P.infection=sim.p.infection=e.target.checked;resetMeasure()});
+$("c-subwalk").addEventListener("change",e=>{P.subwalk=sim.p.subwalk=e.target.checked;resetMeasure()});
+$("c-kwalk").addEventListener("change",e=>{P.kwalk=sim.p.kwalk=e.target.checked;resetMeasure()});
+$("x-extend").addEventListener("change",e=>{P.extend=sim.p.extend=e.target.value;resetMeasure()});
+$("presets").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;Object.assign(P,DEF,PRESETS[+b.dataset.i][1]);syncUI();reset()});
+$("speed").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;spf=+b.dataset.s;for(const x of $("speed").children)x.setAttribute("aria-pressed",x===b)});
+$("play").addEventListener("click",()=>{playing=!playing;$("play").textContent=playing?"❚❚ 停止":"▶ 再生";if(playing)loop()});
+$("stepb").addEventListener("click",()=>{advance(2);draw()});
+$("reset").addEventListener("click",reset);
+$("shock").addEventListener("click",()=>{sim.stopped=!sim.stopped;$("shock").setAttribute("aria-pressed",sim.stopped);$("shock").textContent=sim.stopped?"入荷再開":"入荷停止";draw()});
+function loop(){if(!playing)return;advance(spf);draw();raf=requestAnimationFrame(loop)}
+
+const probe=document.createElement("span");probe.style.display="none";document.body.appendChild(probe);
+const css=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color||"#888"};
+function fit(cv){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}const x=cv.getContext("2d");x.setTransform(d,0,0,d,0,0);return[x,r.width,r.height]}
+const hh=$("hh");let cellGeo=null;
+// 表示順だけ凡例順 (一般 → まとめ買い → カンバン → サブスク) に並べる。モデル内の世帯の順番は変えない
+const view=()=>TYPES.flatMap(t=>sim.groups[t]);
+function drawHH(){const[x,W,H]=fit(hh);x.clearRect(0,0,W,H);const cols=20,rows=Math.ceil(sim.agents.length/cols),cs=Math.min(W/cols,H/rows),g=Math.max(1,cs*0.1);
+  cellGeo={cs,cols};const col={normal:css("--h-normal"),batch:css("--h-batch"),kanban:css("--h-kanban"),sub:css("--h-sub")},pc=css("--panic"),zc=css("--zero");
+  view().forEach((a,i)=>{x.fillStyle=a.panicked?pc:a.Sh===0?zc:col[a.t];const cx=(i%cols)*cs,cy=Math.floor(i/cols)*cs;
+    x.beginPath();x.roundRect(cx+g/2,cy+g/2,cs-g,cs-g,Math.min(4,cs*0.15));x.fill()})}
+function chart(id,series,ymin,yfix,stepLine,ylab){const box=$(id),cv=box.querySelector("canvas"),[x,W,H]=fit(cv);x.clearRect(0,0,W,H);
+  const L=58,R=8,T=8,B=42,pw=W-L-R,ph=H-T-B;if(hist.length<2)return null;
+  const t0=hist[0].t,t1=Math.max(hist[hist.length-1].t,t0+1);let ym=ymin;if(yfix)ym=yfix;else for(const s of series)for(const h of hist)ym=Math.max(ym,h[s.k]);
+  const stepv=[1,2,5,10,20,25,50,100,200,250,500].find(v=>ym/v<=5)||1000;if(!yfix)ym=Math.ceil(ym/stepv)*stepv;
+  const X=t=>L+(t-t0)/(t1-t0)*pw,Y=v=>T+ph-v/ym*ph;
+  x.font="12px Inter, sans-serif";x.fillStyle=css("--mute");x.strokeStyle=css("--grid");x.lineWidth=1;
+  for(let v=0;v<=ym+1e-9;v+=stepv){x.beginPath();x.moveTo(L,Y(v));x.lineTo(W-R,Y(v));x.stroke();x.textAlign="right";x.fillText(v,L-6,Y(v)+4)}
+  x.textAlign="center";const tv=(t1-t0)>800?(W>900?250:500):100;for(let t=Math.ceil(t0/tv)*tv;t<=t1;t+=tv)if(W>420||t%(tv*2)===0)x.fillText(t,X(t),T+ph+18);
+  x.font="13px Inter, sans-serif";x.fillStyle=css("--sub");x.fillText("経過時間 [時間]",L+pw/2,H-4);if(ylab){x.save();x.translate(14,T+ph/2);x.rotate(-Math.PI/2);x.fillText(ylab,0,0);x.restore()}x.font="12px Inter, sans-serif";
+  x.fillStyle=css("--mute");x.globalAlpha=0.18;let s0=null;hist.forEach((h,i)=>{if(h.stop&&s0===null)s0=h.t;if((!h.stop||i===hist.length-1)&&s0!==null){x.fillRect(X(s0),T,X(h.t)-X(s0),ph);s0=null}});x.globalAlpha=1;
+  for(const s of series){x.strokeStyle=css(s.c);x.lineWidth=s.w||2;x.globalAlpha=s.a||1;x.lineJoin="round";x.beginPath();hist.forEach((h,i)=>{if(!i)x.moveTo(X(h.t),Y(h[s.k]));else{if(stepLine&&s.step)x.lineTo(X(h.t),Y(hist[i-1][s.k]));x.lineTo(X(h.t),Y(h[s.k]))}});x.stroke();x.globalAlpha=1}
+  return{X,L,pw,t0,t1}}
+const SA=[{k:"panic",c:"--panic",l:"パニック中"},{k:"zero",c:"--zero",l:"家庭内在庫切れ"}],SB=[{k:"queue",c:"--kanban",l:"予約列"}],SC=[{k:"store",c:"--stock",l:"棚の在庫",w:1,a:0.25,step:1},{k:"storeAvg",c:"--stock",l:"24時間平均",w:2.5}];
+let geoA=null,geoB=null,geoC=null;
+function pct(v){return isNaN(v)?"—":(v*100).toFixed(v<0.1?2:1)+"%"}
+// 予約列の横棒の目盛り: 5 刻み (最大が 5 のときだけ 1 刻み)。幅が足りないときだけ数字を 10・25・50… 刻みに間引く (刻み線は全刻みに引く)
+let qtKey="";
+function drawQTicks(qm){const box=$("qticks"),w=box.getBoundingClientRect().width;const key=qm+"/"+Math.round(w);if(key===qtKey)return;qtKey=key;
+  const st=qm===5?1:5,lab=[st,10,25,50,100,250,500,1000,2500].find(v=>w*v/qm>=34)||5000,pos=v=>(v/qm*100)+"%";let h="";
+  if(w*st/qm>=3)for(let v=0;v<=qm;v+=st)h+=`<i style="left:${pos(v)}"></i>`;
+  const near=qm%lab&&w*(qm%lab)/qm<34;for(let v=0;v<=qm;v+=lab){if(near&&v===qm-qm%lab)continue;const tr=v===0?"translateX(0)":v===qm?"translateX(-100%)":"";h+=`<span style="left:${pos(v)}${tr?";transform:"+tr:""}">${v}</span>`}
+  if(qm%lab)h+=`<span style="left:100%;transform:translateX(-100%)">${qm}</span>`;
+  box.innerHTML=h}
+function draw(){const s=hist[hist.length-1];$("clock").textContent=Math.round(s.t);
+  $("flag").textContent=sim.stopped?"入荷停止中":"";
+  $("slots").innerHTML=Array.from({length:sim.p.K},(_,i)=>`<span class="${i<sim.store?"on":""}"></span>`).join("");
+  $("stocknum").textContent=sim.store;$("kcap").textContent=sim.p.K;$("emptyflag").classList.toggle("on",sim.store===0);
+  {const q=s.queue,hm=hist.reduce((m,h)=>Math.max(m,h.queue),q),qm=Math.max(5,Math.ceil(hm/5)*5);
+   $("qfill").style.width=(q/qm*100)+"%";$("qnum").textContent=q;drawQTicks(qm)}
+  drawHH();geoA=chart("figA",SA,10,0,false,"世帯数 [世帯]");geoB=chart("figB",SB,5,0,false,"予約数 [個]");geoC=chart("figC",SC,1,sim.p.K,true,"店の棚在庫 [個]");
+  const a=acc,n=a.n,av=z=>z[1]?z[0]/z[1]:NaN;
+  const row=items=>items.map(([l,v])=>`<div><span>${l}</span><b>${v}</b></div>`).join("");
+  $("statsA").innerHTML=row([["パニック世帯 (平均)",n?(a.panic/n).toFixed(1):"—"],["一般客 P(Sh=0)",n?pct(av(a.zN)):"—"],
+    ["カンバン客 P(Sh=0)",n?pct(av(a.zK)):"—"],["サブスク客 P(Sh=0)",n?pct(av(a.zS)):"—"]]);
+  $("statsB").innerHTML=row([["予約列 (平均)",n?(a.queue/n).toFixed(1):"—"]]);
+  $("statsC").innerHTML=row([["棚が空の時間",n?pct(a.empty/n):"—"],["棚の在庫 (平均)",n?(a.stock/n).toFixed(2)+" 個":"—"]]);
+  const span=s.t-a.start;$("meta").textContent=span<WARM?`各グラフの下の数値：ウォームアップ中 (あと ${Math.ceil(WARM-span)} 時間で計測開始)`:`各グラフの下の数値：計測時間 ${Math.round(span-WARM)} 時間の平均 (最後の変更から 500 時間を除外)`}
+
+function tipFor(id,series,geoF){const box=$(id),tip=box.querySelector(".tip");
+  box.addEventListener("mousemove",e=>{const g=geoF();if(!g||!hist.length)return;const r=box.getBoundingClientRect(),px=e.clientX-r.left;
+    const t=g.t0+(px-g.L)/g.pw*(g.t1-g.t0);let best=hist[0];for(const h of hist)if(Math.abs(h.t-t)<Math.abs(best.t-t))best=h;
+    tip.textContent=`t=${Math.round(best.t)}  `+series.map(s=>`${s.l} ${best[s.k]}`).join("  ");tip.style.display="block";
+    tip.style.left=Math.min(px+12,r.width-tip.offsetWidth-4)+"px";tip.style.top="4px"});
+  box.addEventListener("mouseleave",()=>tip.style.display="none")}
+tipFor("figA",SA,()=>geoA);tipFor("figB",SB,()=>geoB);tipFor("figC",SC,()=>geoC);
+const hhTip=document.createElement("div");hhTip.className="tip";hh.parentElement.style.position="relative";hh.parentElement.appendChild(hhTip);
+const TN={normal:"一般客",batch:"まとめ買い客",kanban:"カンバン客",sub:"サブスク客"};
+hh.addEventListener("mousemove",e=>{if(!cellGeo)return;const r=hh.getBoundingClientRect(),cx=e.clientX-r.left,cy=e.clientY-r.top;
+  const i=Math.floor(cy/cellGeo.cs)*cellGeo.cols+Math.floor(cx/cellGeo.cs),a=view()[i];if(!a||cx>cellGeo.cs*cellGeo.cols){hhTip.style.display="none";return}
+  hhTip.textContent=`${TN[a.t]}  在庫 ${a.Sh}`+(a.Rh?`  予約 ${a.Rh}`:"")+(a.panicked?`  パニック残り ${Math.round(a.timer)} 時間`:"");
+  hhTip.style.display="block";const pr=hh.parentElement.getBoundingClientRect();hhTip.style.left=Math.min(e.clientX-pr.left+12,pr.width-hhTip.offsetWidth-4)+"px";hhTip.style.top=(e.clientY-pr.top+14)+"px"});
+hh.addEventListener("mouseleave",()=>hhTip.style.display="none");
+const ro=new ResizeObserver(()=>{if(sim)draw()});ro.observe(hh);ro.observe($("figA"));ro.observe($("figB"));ro.observe($("figC"));
+new MutationObserver(()=>{if(sim)draw()}).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+
+syncUI();reset();
+}
+</script>
+</body>
+</html>
