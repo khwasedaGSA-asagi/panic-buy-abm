@@ -222,7 +222,7 @@ class Sim{
 // MODEL-END
 
 {
-const DEF={n:300,K:5,rho:0.9,mu:1,eta:1,alpha:0.25,b:2,ks:0,zh:2,ss:0,subT:300,subq:1,subcap:2,subwalk:true,kwalk:true,infection:true,D:100,extend:"none",seed:11};
+const DEF={n:300,K:5,rho:0.9,mu:1,eta:1,alpha:0.25,b:2,ks:0.3,zh:2,ss:0.3,subT:300,subq:1,subcap:2,subwalk:true,kwalk:true,infection:true,D:100,extend:"none",seed:11};
 const P={...DEF};
 const GROUPS=[
   ["店舗と需要",[["rho","店舗利用率 ρ",0.5,1.3,0.01,1],["eta","来店率 η [回/時間]",0.2,4,0.1,1],["K","棚の容量 K",1,20,1,1]]],
